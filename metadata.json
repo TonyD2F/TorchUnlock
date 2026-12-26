@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "TorchUnlock",
+  "description": "Tactical flashlight utility using Shizuku to silently bypass low-battery torch restrictions, with brightness control, strobe and SOS modes, Quick Settings tile, and first-run setup guide.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
