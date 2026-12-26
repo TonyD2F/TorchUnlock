@@ -2,36 +2,113 @@
     <string name="app_name">TorchUnlock</string>
     <string name="qs_tile_label">TorchUnlock</string>
 
+    <!-- App Shortcuts -->
+    <string name="shortcut_steady_short">Steady</string>
+    <string name="shortcut_steady_long">Launch Steady Torch</string>
+    <string name="shortcut_strobe_short">Strobe</string>
+    <string name="shortcut_strobe_long">Launch Strobe Beacon</string>
+    <string name="shortcut_sos_short">SOS</string>
+    <string name="shortcut_sos_long">Launch SOS Beacon</string>
+
     <!-- Status & Engine labels -->
     <string name="status_shizuku_ready">Shizuku Ready</string>
     <string name="status_shizuku_permission">Grant Shizuku</string>
     <string name="status_shizuku_stopped">Shizuku Offline</string>
     <string name="status_shizuku_missing">Setup Shizuku</string>
     <string name="engine_shizuku_direct">SHIZUKU DIRECT</string>
+    <string name="engine_shizuku_service">SHIZUKU SERVICE</string>
     <string name="engine_standard_camera">STANDARD TORCH</string>
     <string name="engine_unavailable">NO FLASH HARDWARE</string>
 
     <!-- Main torch screen -->
     <string name="power_on_label">ACTIVE</string>
     <string name="power_off_label">STANDBY</string>
+    <string name="power_hold_hint">HOLD TO LIGHT</string>
     <string name="cd_power_button_on">Turn flashlight off</string>
     <string name="cd_power_button_off">Turn flashlight on</string>
     <string name="cd_setup_guide">Open Shizuku setup guide</string>
     <string name="cd_battery_status">Battery level %1$d percent</string>
+    <string name="cd_screen_light">Open screen light backup</string>
+    <string name="cd_pocket_lock">Enable pocket lock</string>
+    <string name="cd_settings">Open settings</string>
+    <string name="cd_wake_ui">Tap to wake display</string>
+
     <string name="mode_steady">Steady</string>
     <string name="mode_strobe">Strobe</string>
     <string name="mode_sos">SOS</string>
+    <string name="mode_morse">Morse</string>
+
     <string name="brightness_label">BEAM OUTPUT</string>
     <string name="brightness_fixed">FIXED HARDWARE LEVEL</string>
     <string name="brightness_level_format">LVL %1$d / %2$d</string>
+    <string name="preset_low">Low</string>
+    <string name="preset_med">Med</string>
+    <string name="preset_max">Max</string>
+
     <string name="strobe_rate_label">PULSE RATE</string>
     <string name="strobe_hz_format">%1$d Hz</string>
+
     <string name="sos_pattern_label">DISTRESS BEACON</string>
     <string name="sos_sequence_caption">International Morse · · · — — — · · ·</string>
+
+    <string name="morse_label">MORSE TRANSMITTER</string>
+    <string name="morse_hint">Type message (A–Z, 0–9)</string>
+    <string name="morse_loop">Loop</string>
+    <string name="morse_idle_caption">Enter text to transmit on the LED flash</string>
+    <string name="morse_active_char">CHAR: %1$s</string>
+    <string name="morse_preset_help">HELP</string>
+    <string name="morse_preset_ok">OK</string>
+    <string name="morse_preset_stop">STOP</string>
+
+    <string name="timer_off">Off</string>
+    <string name="timer_5m">5m</string>
+    <string name="timer_15m">15m</string>
+    <string name="timer_30m">30m</string>
+    <string name="timer_label">AUTO-OFF</string>
+    <string name="timer_remaining_format">AUTO-OFF %1$s</string>
+
+    <string name="pocket_lock_title">POCKET LOCK ACTIVE</string>
+    <string name="pocket_lock_hint">Slide to unlock controls</string>
+    <string name="auto_dim_hint">UI dimmed to save battery — tap anywhere to wake</string>
+
     <string name="error_no_flash">No camera flash hardware detected on this device.</string>
     <string name="error_camera_busy">Camera flash is currently in use by another app.</string>
     <string name="error_torch_failed">Unable to toggle flash. Try again in a moment.</string>
     <string name="battery_charging_tag">CHG</string>
+
+    <!-- Screen Light Backup -->
+    <string name="screen_light_title">SCREEN LIGHT BACKUP</string>
+    <string name="screen_light_white">White</string>
+    <string name="screen_light_amber">Amber</string>
+    <string name="screen_light_red">Red</string>
+    <string name="screen_light_brightness">SCREEN OUTPUT</string>
+    <string name="screen_light_close">Close</string>
+
+    <!-- Settings Bottom Sheet -->
+    <string name="settings_title">Controls &amp; Battery</string>
+    <string name="settings_section_triggers">TRIGGERS</string>
+    <string name="settings_hold_title">Hold-to-Light Trigger</string>
+    <string name="settings_hold_desc">Light stays on only while pressing the power dial</string>
+    <string name="settings_launch_on_title">Launch with Torch On</string>
+    <string name="settings_launch_on_desc">Ignite the flashlight automatically when app opens</string>
+    <string name="settings_volume_title">Volume-Key Toggle</string>
+    <string name="settings_volume_desc">Press Volume Up or Down while app is open to toggle</string>
+    <string name="settings_section_battery">DISPLAY &amp; BATTERY</string>
+    <string name="settings_keep_awake_title">Keep Screen On for Beacons</string>
+    <string name="settings_keep_awake_desc">Prevent sleep while Strobe, SOS, or Morse is running</string>
+    <string name="settings_auto_dim_title">Auto-Dim App UI</string>
+    <string name="settings_auto_dim_desc">Dim screen after 8s while LED runs to preserve charge</string>
+    <string name="settings_haptics_title">Haptic Feedback</string>
+    <string name="settings_haptics_desc">Tactile clicks on toggle, modes, sliders, and unlock</string>
+    <string name="settings_auto_off_title">Default Auto-Off Timer</string>
+
+    <!-- Quick Settings Pinning -->
+    <string name="qs_pin_button">Pin Quick Settings Tile</string>
+    <string name="qs_pin_added">Quick Settings tile added!</string>
+    <string name="qs_pin_already_added">Tile is already in Quick Settings.</string>
+    <string name="qs_pin_declined">Tile request cancelled.</string>
+    <string name="qs_pin_unsupported">On Android 12 and lower, add the tile manually from the shade.</string>
+    <string name="qs_pin_error">Could not request tile pin. Add it manually from the shade.</string>
 
     <!-- First-run & Shizuku setup guide -->
     <string name="guide_skip">Skip</string>
@@ -42,10 +119,10 @@
     <string name="guide_hero_cd">Tactical flashlight projecting an amber beam</string>
 
     <string name="guide_step1_title">Unrestricted Torch Access</string>
-    <string name="guide_step1_body">Some phones disable the flashlight when battery drops below 5–15%. TorchUnlock routes directly through Shizuku to keep the torch working at any battery level—and falls back to the standard camera torch automatically.</string>
+    <string name="guide_step1_body">Some phones disable the flashlight when battery drops below 5–15%. TorchUnlock uses Shizuku direct binder and privileged UserService tiers to keep the torch working at any battery level—and falls back to the standard camera torch automatically.</string>
     <string name="guide_step1_point1">Silent bypass with zero confirmation popups</string>
-    <string name="guide_step1_point2">Hardware brightness, Strobe, and SOS modes</string>
-    <string name="guide_step1_point3">Always usable even before Shizuku is started</string>
+    <string name="guide_step1_point2">Brightness presets, Strobe, SOS, and Morse transmitter</string>
+    <string name="guide_step1_point3">Screen-light backup &amp; battery-saving UI auto-dim</string>
 
     <string name="guide_step2_title">Install &amp; Start Shizuku</string>
     <string name="guide_step2_body">Shizuku lets TorchUnlock send torch commands with shell-level access—no root required. Pair it once via Wireless Debugging on Android 11+, or start it over ADB.</string>
@@ -63,7 +140,7 @@
     <string name="guide_wireless_steps">1. Enable Developer Options &amp; Wireless Debugging.\n2. Open Shizuku and tap Pairing.\n3. Enter the 6-digit code in the notification.\n4. Return to Shizuku and tap Start.</string>
 
     <string name="guide_step3_title">Authorize TorchUnlock</string>
-    <string name="guide_step3_body">Grant Shizuku access so TorchUnlock can talk directly to the camera service when battery restrictions would normally block the flashlight.</string>
+    <string name="guide_step3_body">Grant Shizuku access so TorchUnlock can use direct binder and UserService tiers when battery restrictions would normally block the flashlight.</string>
     <string name="guide_request_permission">Request Permission</string>
     <string name="guide_refresh_status">Refresh Status</string>
     <string name="guide_perm_granted">Permission Granted — Direct Engine Ready</string>
@@ -82,13 +159,27 @@
     <string name="diag_title">Shizuku &amp; Engine Status</string>
     <string name="diag_engine_row">Active Path</string>
     <string name="diag_shizuku_row">Shizuku Service</string>
+    <string name="diag_user_service_row">UserService Tier</string>
+    <string name="diag_user_service_bound">Connected</string>
+    <string name="diag_user_service_standby">Standby</string>
     <string name="diag_battery_row">Battery Telemetry</string>
     <string name="diag_brightness_row">Brightness Control</string>
     <string name="diag_brightness_supported">Hardware Multi-Level (%1$d steps)</string>
     <string name="diag_brightness_single">Single Fixed Level</string>
     <string name="diag_open_guide">Open Full Setup Guide</string>
     <string name="diag_close">Close</string>
+    <string name="diag_run_test">Run Bypass Test</string>
+    <string name="diag_testing">Testing Tiers…</string>
+    <string name="diag_copy_report">Copy Report</string>
+    <string name="diag_report_copied">Diagnostic report copied</string>
+    <string name="diag_test_results_title">BYPASS SELF-TEST RESULTS</string>
+    <string name="diag_tier1_name">Tier 1 · Direct Binder</string>
+    <string name="diag_tier2_name">Tier 2 · UserService</string>
+    <string name="diag_tier3_name">Tier 3 · Standard Camera</string>
+    <string name="diag_status_pass">PASS</string>
+    <string name="diag_status_fail">FAIL</string>
+    <string name="diag_status_skip">SKIP</string>
     <string name="diag_last_fallback_note">Using standard fallback because Shizuku is not yet authorized.</string>
-    <string name="diag_bypass_active_note">Direct binder route active. Low-battery restrictions are bypassed silently.</string>
+    <string name="diag_bypass_active_note">Privileged Shizuku route active. Low-battery restrictions are bypassed silently.</string>
     <string name="diag_error_note">Last hardware note: %1$s</string>
 </resources>

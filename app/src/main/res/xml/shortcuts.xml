@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_steady"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_torch"
+        android:shortcutShortLabel="@string/shortcut_steady_short"
+        android:shortcutLongLabel="@string/shortcut_steady_long">
+        <intent
+            android:action="com.example.ACTION_LAUNCH_MODE"
+            android:targetPackage="com.aistudio.torchunlock.kpxmrv"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="extra_launch_mode" android:value="STEADY" />
+            <extra android:name="extra_auto_ignite" android:value="true" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_strobe"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_torch"
+        android:shortcutShortLabel="@string/shortcut_strobe_short"
+        android:shortcutLongLabel="@string/shortcut_strobe_long">
+        <intent
+            android:action="com.example.ACTION_LAUNCH_MODE"
+            android:targetPackage="com.aistudio.torchunlock.kpxmrv"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="extra_launch_mode" android:value="STROBE" />
+            <extra android:name="extra_auto_ignite" android:value="true" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_sos"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_torch"
+        android:shortcutShortLabel="@string/shortcut_sos_short"
+        android:shortcutLongLabel="@string/shortcut_sos_long">
+        <intent
+            android:action="com.example.ACTION_LAUNCH_MODE"
+            android:targetPackage="com.aistudio.torchunlock.kpxmrv"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="extra_launch_mode" android:value="SOS" />
+            <extra android:name="extra_auto_ignite" android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

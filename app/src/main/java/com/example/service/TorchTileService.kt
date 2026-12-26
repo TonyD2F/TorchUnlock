@@ -69,11 +69,13 @@ class TorchTileService : TileService() {
             else -> Tile.STATE_INACTIVE
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val isShizukuActive = engine == TorchEngine.SHIZUKU_DIRECT ||
+                engine == TorchEngine.SHIZUKU_USER_SERVICE
             tile.subtitle = when {
                 !hardwareAvailable -> getString(R.string.engine_unavailable)
-                isOn && engine == TorchEngine.SHIZUKU_DIRECT -> getString(R.string.status_shizuku_ready)
+                isOn && isShizukuActive -> getString(R.string.status_shizuku_ready)
                 isOn -> getString(R.string.power_on_label)
-                engine == TorchEngine.SHIZUKU_DIRECT -> getString(R.string.status_shizuku_ready)
+                isShizukuActive -> getString(R.string.status_shizuku_ready)
                 else -> getString(R.string.power_off_label)
             }
         }

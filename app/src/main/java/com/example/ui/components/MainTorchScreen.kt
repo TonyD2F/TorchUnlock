@@ -1,13 +1,11 @@
 package com.example.ui.components
 
+import android.app.Activity
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,21 +41,20 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Sos
-import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +69,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -81,30 +81,103 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.ScreenLightColor
 import com.example.data.ShizukuStatus
-import com.example.data.SosPattern
 import com.example.data.TorchEngine
 import com.example.data.TorchMode
 import com.example.data.TorchUiState
+import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
 fun MainTorchScreen(
     uiState: TorchUiState,
     onToggleTorch: () -> Unit,
+    onTurnOn: () -> Unit,
+    onTurnOff: () -> Unit,
     onSelectMode: (TorchMode) -> Unit,
     onUpdateBrightness: (Int) -> Unit,
     onUpdateStrobeHz: (Int) -> Unit,
+    onUpdateMorseText: (String) -> Unit,
+    onSetMorseLoop: (Boolean) -> Unit,
+    onSetAutoOffMinutes: (Int) -> Unit,
+    onSetHoldToLight: (Boolean) -> Unit,
+    onSetLaunchWithTorch: (Boolean) -> Unit,
+    onSetVolumeKeyToggle: (Boolean) -> Unit,
+    onSetKeepScreenOn: (Boolean) -> Unit,
+    onSetAutoDim: (Boolean) -> Unit,
+    onSetHaptics: (Boolean) -> Unit,
+    onSetPocketLocked: (Boolean) -> Unit,
+    onOpenScreenLight: () -> Unit,
+    onCloseScreenLight: () -> Unit,
+    onScreenLightColorChange: (ScreenLightColor) -> Unit,
+    onScreenLightBrightnessChange: (Float) -> Unit,
     onRefreshShizuku: () -> Unit,
     onRequestPermission: () -> Unit,
+    onRunSelfTest: () -> Unit,
+    onBuildReport: () -> String,
     onOpenGuide: () -> Unit,
     onDismissError: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val activity = context as? Activity
+
     var showDiagnostics by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var isUiDimmed by remember { mutableStateOf(false) }
+
+    fun performHaptic(type: HapticFeedbackType) {
+        if (uiState.hapticsEnabled) {
+            haptic.performHapticFeedback(type)
+        }
+    }
+
+    // Keep screen awake during pulsing beacons (Strobe, SOS, Morse) when enabled
+    val shouldKeepAwake = uiState.keepScreenOnForBeacons &&
+        uiState.isTorchOn &&
+        uiState.mode != TorchMode.STEADY
+
+    LaunchedEffect(shouldKeepAwake) {
+        val window = activity?.window ?: return@LaunchedEffect
+        if (shouldKeepAwake) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else if (!uiState.isScreenLightOpen) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Auto-dim UI to save battery when torch stays active
+    LaunchedEffect(uiState.autoDimUiEnabled, uiState.isTorchOn, uiState.isPocketLocked, uiState.isScreenLightOpen, showDiagnostics, showSettings) {
+        if (uiState.autoDimUiEnabled && uiState.isTorchOn && !uiState.isPocketLocked && !uiState.isScreenLightOpen && !showDiagnostics && !showSettings) {
+            delay(8_000L)
+            isUiDimmed = true
+        } else {
+            isUiDimmed = false
+        }
+    }
+
+    LaunchedEffect(isUiDimmed, uiState.isScreenLightOpen) {
+        if (uiState.isScreenLightOpen) return@LaunchedEffect
+        val window = activity?.window ?: return@LaunchedEffect
+        val attrs = window.attributes
+        attrs.screenBrightness = if (isUiDimmed) 0.02f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = attrs
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.window?.let { window ->
+                val attrs = window.attributes
+                attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                window.attributes = attrs
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
 
     val glowProgress by animateFloatAsState(
         targetValue = if (uiState.isTorchOn) 1f else 0f,
@@ -118,173 +191,278 @@ fun MainTorchScreen(
     val primaryAmber = MaterialTheme.colorScheme.primary
     val bgObsidian = MaterialTheme.colorScheme.background
 
-    Scaffold(
-        containerColor = bgObsidian,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            primaryAmber.copy(alpha = 0.16f * glowProgress),
-                            primaryAmber.copy(alpha = 0.04f * glowProgress),
-                            bgObsidian
-                        ),
-                        radius = 1100f
-                    )
-                ),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            Column(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = bgObsidian,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { innerPadding ->
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 560.dp)
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(innerPadding)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                primaryAmber.copy(alpha = 0.16f * glowProgress),
+                                primaryAmber.copy(alpha = 0.04f * glowProgress),
+                                bgObsidian
+                            ),
+                            radius = 1100f
+                        )
+                    ),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 560.dp)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                // Top Telemetry Header: Brand + Battery + Shizuku Status Pill
-                TopTelemetryBar(
-                    uiState = uiState,
-                    onStatusClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onRefreshShizuku()
-                        showDiagnostics = true
-                    }
-                )
+                    TopTelemetryBar(
+                        uiState = uiState,
+                        onOpenScreenLight = {
+                            performHaptic(HapticFeedbackType.TextHandleMove)
+                            onOpenScreenLight()
+                        },
+                        onLockClick = {
+                            performHaptic(HapticFeedbackType.TextHandleMove)
+                            onSetPocketLocked(true)
+                        },
+                        onSettingsClick = {
+                            performHaptic(HapticFeedbackType.TextHandleMove)
+                            showSettings = true
+                        },
+                        onStatusClick = {
+                            performHaptic(HapticFeedbackType.TextHandleMove)
+                            onRefreshShizuku()
+                            showDiagnostics = true
+                        }
+                    )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                // Hardware error notice (never a low-battery warning!)
-                AnimatedVisibility(visible = uiState.errorMessageRes != null) {
-                    uiState.errorMessageRes?.let { msgRes ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp)
-                        ) {
-                            Row(
+                    // Hardware error notice (never a low-battery warning)
+                    AnimatedVisibility(visible = uiState.errorMessageRes != null) {
+                        uiState.errorMessageRes?.let { msgRes ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(bottom = 10.dp)
                             ) {
-                                Text(
-                                    text = stringResource(msgRes),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = onDismissError,
-                                    modifier = Modifier.testTag("dismiss_error_button")
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.diag_close),
-                                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.size(18.dp)
+                                    Text(
+                                        text = stringResource(msgRes),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    IconButton(
+                                        onClick = onDismissError,
+                                        modifier = Modifier.testTag("dismiss_error_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.diag_close),
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.weight(1f, fill = true))
+                    Spacer(modifier = Modifier.weight(1f, fill = true))
 
-                // Central Tactical Power Dial
-                TacticalPowerDial(
-                    isOn = uiState.isTorchOn,
-                    enabled = uiState.hardwareAvailable,
-                    mode = uiState.mode,
-                    strobeHz = uiState.strobeFrequencyHz,
-                    glowProgress = glowProgress,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onToggleTorch()
-                    }
-                )
-
-                Spacer(modifier = Modifier.weight(1f, fill = true))
-
-                // Mode Selector Strip (Steady | Strobe | SOS)
-                ModeSelectorStrip(
-                    selectedMode = uiState.mode,
-                    onSelectMode = { mode ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectMode(mode)
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Contextual Control Deck
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (uiState.isTorchOn) MaterialTheme.colorScheme.outlineVariant
-                        else MaterialTheme.colorScheme.outline
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    AnimatedContent(
-                        targetState = uiState.mode,
-                        transitionSpec = {
-                            fadeIn(animationSpec = tween(180)) togetherWith
-                                fadeOut(animationSpec = tween(140))
+                    // Central Tactical Power Dial
+                    TacticalPowerDial(
+                        isOn = uiState.isTorchOn,
+                        enabled = uiState.hardwareAvailable,
+                        holdToLight = uiState.holdToLightEnabled,
+                        mode = uiState.mode,
+                        strobeHz = uiState.strobeFrequencyHz,
+                        remainingSeconds = uiState.autoOffRemainingSeconds,
+                        glowProgress = glowProgress,
+                        onTapToggle = {
+                            performHaptic(HapticFeedbackType.LongPress)
+                            onToggleTorch()
                         },
-                        label = "control_deck_transition"
-                    ) { mode ->
-                        when (mode) {
-                            TorchMode.STEADY -> BrightnessControlDeck(
-                                level = uiState.brightnessLevel,
-                                maxLevel = uiState.maxBrightnessLevel,
-                                supported = uiState.supportsBrightnessControl,
-                                isTorchOn = uiState.isTorchOn,
-                                onLevelChange = { newLevel ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onUpdateBrightness(newLevel)
-                                }
-                            )
-                            TorchMode.STROBE -> StrobeControlDeck(
-                                frequencyHz = uiState.strobeFrequencyHz,
-                                isActive = uiState.isTorchOn,
-                                onFrequencyChange = { hz ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onUpdateStrobeHz(hz)
-                                }
-                            )
-                            TorchMode.SOS -> SosBeaconDeck(
-                                activeSymbolIndex = uiState.sosActiveSymbolIndex,
-                                isActive = uiState.isTorchOn
-                            )
+                        onHoldStart = {
+                            performHaptic(HapticFeedbackType.LongPress)
+                            onTurnOn()
+                        },
+                        onHoldEnd = {
+                            performHaptic(HapticFeedbackType.TextHandleMove)
+                            onTurnOff()
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // Auto-Off Timer chip strip
+                    AutoOffTimerStrip(
+                        selectedMinutes = uiState.autoOffMinutes,
+                        remainingSeconds = uiState.autoOffRemainingSeconds,
+                        onSelectMinutes = { mins ->
+                            performHaptic(HapticFeedbackType.TextHandleMove)
+                            onSetAutoOffMinutes(mins)
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // 4-tab Mode Selector (Steady | Strobe | SOS | Morse)
+                    ModeSelectorStrip(
+                        selectedMode = uiState.mode,
+                        onSelectMode = { mode ->
+                            performHaptic(HapticFeedbackType.TextHandleMove)
+                            onSelectMode(mode)
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Contextual Control Deck
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (uiState.isTorchOn) MaterialTheme.colorScheme.outlineVariant
+                            else MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        AnimatedContent(
+                            targetState = uiState.mode,
+                            transitionSpec = {
+                                fadeIn(animationSpec = tween(180)) togetherWith
+                                    fadeOut(animationSpec = tween(140))
+                            },
+                            label = "control_deck_transition"
+                        ) { mode ->
+                            when (mode) {
+                                TorchMode.STEADY -> BrightnessControlDeck(
+                                    level = uiState.brightnessLevel,
+                                    maxLevel = uiState.maxBrightnessLevel,
+                                    supported = uiState.supportsBrightnessControl,
+                                    isTorchOn = uiState.isTorchOn,
+                                    onLevelChange = { newLevel ->
+                                        performHaptic(HapticFeedbackType.TextHandleMove)
+                                        onUpdateBrightness(newLevel)
+                                    }
+                                )
+                                TorchMode.STROBE -> StrobeControlDeck(
+                                    frequencyHz = uiState.strobeFrequencyHz,
+                                    isActive = uiState.isTorchOn,
+                                    onFrequencyChange = { hz ->
+                                        performHaptic(HapticFeedbackType.TextHandleMove)
+                                        onUpdateStrobeHz(hz)
+                                    }
+                                )
+                                TorchMode.SOS -> SosBeaconDeck(
+                                    activeSymbolIndex = uiState.sosActiveSymbolIndex,
+                                    isActive = uiState.isTorchOn
+                                )
+                                TorchMode.MORSE -> MorseControlDeck(
+                                    text = uiState.customMorseText,
+                                    loopEnabled = uiState.morseLoopEnabled,
+                                    activeCharIndex = uiState.morseActiveCharIndex,
+                                    activeSymbol = uiState.morseActiveSymbol,
+                                    isActive = uiState.isTorchOn,
+                                    onTextChange = onUpdateMorseText,
+                                    onLoopChange = { loop ->
+                                        performHaptic(HapticFeedbackType.TextHandleMove)
+                                        onSetMorseLoop(loop)
+                                    }
+                                )
+                            }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    EngineFooterBadge(
+                        engine = uiState.engineInUse,
+                        onClick = { showDiagnostics = true }
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
                 }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // Subtle bottom engine indicator pill
-                EngineFooterBadge(
-                    engine = uiState.engineInUse,
-                    onClick = { showDiagnostics = true }
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
             }
+        }
+
+        // OLED Battery-Saver Auto-Dim Overlay
+        AnimatedVisibility(
+            visible = isUiDimmed,
+            enter = fadeIn(tween(400)),
+            exit = fadeOut(tween(150))
+        ) {
+            val wakeCd = stringResource(R.string.cd_wake_ui)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClickLabel = wakeCd
+                    ) { isUiDimmed = false }
+                    .testTag("auto_dim_wake_overlay"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.auto_dim_hint),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                )
+            }
+        }
+
+        // Accidental-Tap Pocket Lock Overlay
+        AnimatedVisibility(
+            visible = uiState.isPocketLocked,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(180))
+        ) {
+            PocketLockOverlay(
+                onUnlock = {
+                    performHaptic(HapticFeedbackType.LongPress)
+                    onSetPocketLocked(false)
+                }
+            )
+        }
+
+        // Full-Screen White / Amber / Red Screen-Light Backup
+        AnimatedVisibility(
+            visible = uiState.isScreenLightOpen,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150))
+        ) {
+            ScreenLightOverlay(
+                color = uiState.screenLightColor,
+                brightness = uiState.screenLightBrightness,
+                onColorChange = {
+                    performHaptic(HapticFeedbackType.TextHandleMove)
+                    onScreenLightColorChange(it)
+                },
+                onBrightnessChange = onScreenLightBrightnessChange,
+                onClose = onCloseScreenLight
+            )
         }
     }
 
@@ -294,7 +472,23 @@ fun MainTorchScreen(
             onDismiss = { showDiagnostics = false },
             onRefresh = onRefreshShizuku,
             onRequestPermission = onRequestPermission,
+            onRunSelfTest = onRunSelfTest,
+            onBuildReport = onBuildReport,
             onOpenGuide = onOpenGuide
+        )
+    }
+
+    if (showSettings) {
+        SettingsSheet(
+            uiState = uiState,
+            onDismiss = { showSettings = false },
+            onHoldToLightChange = onSetHoldToLight,
+            onLaunchWithTorchChange = onSetLaunchWithTorch,
+            onVolumeKeyToggleChange = onSetVolumeKeyToggle,
+            onKeepScreenOnChange = onSetKeepScreenOn,
+            onAutoDimChange = onSetAutoDim,
+            onHapticsChange = onSetHaptics,
+            onAutoOffMinutesChange = onSetAutoOffMinutes
         )
     }
 }
@@ -302,66 +496,110 @@ fun MainTorchScreen(
 @Composable
 private fun TopTelemetryBar(
     uiState: TorchUiState,
+    onOpenScreenLight: () -> Unit,
+    onLockClick: () -> Unit,
+    onSettingsClick: () -> Unit,
     onStatusClick: () -> Unit
 ) {
     val batteryCd = stringResource(R.string.cd_battery_status, uiState.batteryInfo.levelPercent)
     val guideCd = stringResource(R.string.cd_setup_guide)
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Brand wordmark
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = stringResource(R.string.app_name).uppercase(),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.semantics { contentDescription = batteryCd }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Brand wordmark + battery telemetry
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (uiState.batteryInfo.isCharging) Icons.Rounded.BatteryChargingFull
-                        else Icons.Rounded.BatteryStd,
+                        imageVector = Icons.Rounded.Bolt,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(13.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
-                    Spacer(modifier = Modifier.width(3.dp))
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
                     Text(
-                        text = if (uiState.batteryInfo.isCharging) {
-                            "${uiState.batteryInfo.levelPercent}% ${stringResource(R.string.battery_charging_tag)}"
-                        } else {
-                            "${uiState.batteryInfo.levelPercent}%"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = stringResource(R.string.app_name).uppercase(),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.semantics { contentDescription = batteryCd }
+                    ) {
+                        Icon(
+                            imageVector = if (uiState.batteryInfo.isCharging) Icons.Rounded.BatteryChargingFull
+                            else Icons.Rounded.BatteryStd,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = if (uiState.batteryInfo.isCharging) {
+                                "${uiState.batteryInfo.levelPercent}% ${stringResource(R.string.battery_charging_tag)}"
+                            } else {
+                                "${uiState.batteryInfo.levelPercent}%"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Action icons: Screen Light Backup | Pocket Lock | Settings
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onOpenScreenLight,
+                    modifier = Modifier.testTag("open_screen_light_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WbTwilight,
+                        contentDescription = stringResource(R.string.cd_screen_light),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onLockClick,
+                    modifier = Modifier.testTag("pocket_lock_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LockOpen,
+                        contentDescription = stringResource(R.string.cd_pocket_lock),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onSettingsClick,
+                    modifier = Modifier.testTag("open_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = stringResource(R.string.cd_settings),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
         }
 
-        // Shizuku status pill (opens diagnostics & full guide)
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Full-width compact Shizuku status pill row
         val dotColor = when (uiState.shizukuStatus) {
             ShizukuStatus.READY -> MaterialTheme.colorScheme.secondary
             ShizukuStatus.PERMISSION_REQUIRED -> MaterialTheme.colorScheme.primary
@@ -395,7 +633,7 @@ private fun TopTelemetryBar(
             Row(
                 modifier = Modifier
                     .height(48.dp)
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -412,6 +650,14 @@ private fun TopTelemetryBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (uiState.holdToLightEnabled) {
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = "• ${stringResource(R.string.power_hold_hint)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }
@@ -421,10 +667,14 @@ private fun TopTelemetryBar(
 private fun TacticalPowerDial(
     isOn: Boolean,
     enabled: Boolean,
+    holdToLight: Boolean,
     mode: TorchMode,
     strobeHz: Int,
+    remainingSeconds: Int,
     glowProgress: Float,
-    onClick: () -> Unit
+    onTapToggle: () -> Unit,
+    onHoldStart: () -> Unit,
+    onHoldEnd: () -> Unit
 ) {
     val primaryAmber = MaterialTheme.colorScheme.primary
     val amberBright = MaterialTheme.colorScheme.onPrimaryContainer
@@ -443,19 +693,23 @@ private fun TacticalPowerDial(
         label = "power_button_scale"
     )
 
-    val cdText = if (isOn) {
-        stringResource(R.string.cd_power_button_on)
-    } else {
-        stringResource(R.string.cd_power_button_off)
+    val cdText = if (isOn) stringResource(R.string.cd_power_button_on)
+    else stringResource(R.string.cd_power_button_off)
+
+    val formattedTimer = remember(remainingSeconds) {
+        if (remainingSeconds > 0) {
+            val mins = remainingSeconds / 60
+            val secs = remainingSeconds % 60
+            String.format(Locale.US, "%02d:%02d", mins, secs)
+        } else null
     }
 
     Box(
         modifier = Modifier
-            .size(296.dp)
-            .padding(vertical = 8.dp),
+            .size(258.dp)
+            .padding(vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
-        // Precision tactical reticle ticks & ambient amber corona
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val outerRadius = size.minDimension * 0.46f
@@ -477,7 +731,6 @@ private fun TacticalPowerDial(
                 )
             }
 
-            // Concentric technical ring
             drawCircle(
                 color = if (isOn) primaryAmber.copy(alpha = 0.32f) else outline,
                 radius = innerRingRadius,
@@ -485,7 +738,6 @@ private fun TacticalPowerDial(
                 style = Stroke(width = 1.5.dp.toPx())
             )
 
-            // 48 precision tick marks
             val tickCount = 48
             for (i in 0 until tickCount) {
                 val angleRad = (i * (360f / tickCount) - 90f) * (PI / 180.0)
@@ -514,7 +766,30 @@ private fun TacticalPowerDial(
             }
         }
 
-        // Tactile circular power button
+        val interactionModifier = if (holdToLight && enabled) {
+            Modifier.pointerInput(holdToLight, enabled) {
+                detectTapGestures(
+                    onPress = {
+                        onHoldStart()
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            onHoldEnd()
+                        }
+                    }
+                )
+            }
+        } else {
+            Modifier.clickable(
+                enabled = enabled,
+                role = Role.Switch,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(bounded = true, color = if (isOn) onAmber else primaryAmber),
+                onClickLabel = cdText,
+                onClick = onTapToggle
+            )
+        }
+
         Surface(
             shape = CircleShape,
             color = if (isOn) primaryAmber else surface,
@@ -524,17 +799,10 @@ private fun TacticalPowerDial(
             ),
             shadowElevation = if (isOn) 18.dp else 4.dp,
             modifier = Modifier
-                .size(168.dp)
+                .size(154.dp)
                 .scale(buttonScale)
                 .clip(CircleShape)
-                .clickable(
-                    enabled = enabled,
-                    role = Role.Switch,
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = ripple(bounded = true, color = if (isOn) onAmber else primaryAmber),
-                    onClickLabel = cdText,
-                    onClick = onClick
-                )
+                .then(interactionModifier)
                 .semantics { contentDescription = cdText }
                 .testTag("power_toggle_button")
         ) {
@@ -543,13 +811,9 @@ private fun TacticalPowerDial(
                     .fillMaxSize()
                     .background(
                         if (isOn) {
-                            Brush.radialGradient(
-                                colors = listOf(amberBright, primaryAmber)
-                            )
+                            Brush.radialGradient(colors = listOf(amberBright, primaryAmber))
                         } else {
-                            Brush.radialGradient(
-                                colors = listOf(surfaceHigh, surface)
-                            )
+                            Brush.radialGradient(colors = listOf(surfaceHigh, surface))
                         }
                     ),
                 contentAlignment = Alignment.Center
@@ -559,351 +823,32 @@ private fun TacticalPowerDial(
                         imageVector = Icons.Rounded.PowerSettingsNew,
                         contentDescription = null,
                         tint = if (isOn) onAmber else onSurface,
-                        modifier = Modifier.size(56.dp)
+                        modifier = Modifier.size(50.dp)
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = when {
+                            !isOn && holdToLight -> stringResource(R.string.power_hold_hint)
                             !isOn -> stringResource(R.string.power_off_label)
                             mode == TorchMode.STROBE -> "$strobeHz HZ"
                             mode == TorchMode.SOS -> stringResource(R.string.mode_sos)
+                            mode == TorchMode.MORSE -> stringResource(R.string.mode_morse)
                             else -> stringResource(R.string.power_on_label)
                         },
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = if (isOn) onAmber else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModeSelectorStrip(
-    selectedMode: TorchMode,
-    onSelectMode: (TorchMode) -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            val items = listOf(
-                Triple(TorchMode.STEADY, R.string.mode_steady, Icons.Rounded.FlashlightOn),
-                Triple(TorchMode.STROBE, R.string.mode_strobe, Icons.Rounded.FlashOn),
-                Triple(TorchMode.SOS, R.string.mode_sos, Icons.Rounded.Sos)
-            )
-            items.forEach { (mode, labelRes, icon) ->
-                val selected = mode == selectedMode
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                    else Color.Transparent,
-                    border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-                    else null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelectMode(mode) }
-                        .testTag("mode_${mode.name.lowercase()}_button")
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                    if (formattedTimer != null && isOn) {
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = stringResource(labelRes),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = formattedTimer,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = onAmber.copy(alpha = 0.85f)
                         )
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun BrightnessControlDeck(
-    level: Int,
-    maxLevel: Int,
-    supported: Boolean,
-    isTorchOn: Boolean,
-    onLevelChange: (Int) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 18.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.WbSunny,
-                    contentDescription = null,
-                    tint = if (isTorchOn) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.brightness_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(
-                text = if (supported) {
-                    stringResource(R.string.brightness_level_format, level, maxLevel)
-                } else {
-                    stringResource(R.string.brightness_fixed)
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = if (supported) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        if (supported && maxLevel > 1) {
-            Slider(
-                value = level.toFloat(),
-                onValueChange = { raw ->
-                    val next = raw.roundToInt().coerceIn(1, maxLevel)
-                    if (next != level) onLevelChange(next)
-                },
-                valueRange = 1f..maxLevel.toFloat(),
-                steps = (maxLevel - 2).coerceAtLeast(0),
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = MaterialTheme.colorScheme.outline
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("brightness_slider")
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isTorchOn) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outline
-                    )
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-    }
-}
-
-@Composable
-private fun StrobeControlDeck(
-    frequencyHz: Int,
-    isActive: Boolean,
-    onFrequencyChange: (Int) -> Unit
-) {
-    val pulseAlpha = if (isActive) {
-        val infinite = rememberInfiniteTransition(label = "strobe_dot")
-        val periodMs = (1000 / frequencyHz.coerceIn(1, 15)).coerceAtLeast(100)
-        val animated by infinite.animateFloat(
-            initialValue = 0.25f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = periodMs / 2),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "strobe_pulse_alpha"
-        )
-        animated
-    } else {
-        0.4f
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 18.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha)
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.strobe_rate_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(
-                text = stringResource(R.string.strobe_hz_format, frequencyHz),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Slider(
-            value = frequencyHz.toFloat(),
-            onValueChange = { raw ->
-                val hz = raw.roundToInt().coerceIn(1, 15)
-                if (hz != frequencyHz) onFrequencyChange(hz)
-            },
-            valueRange = 1f..15f,
-            steps = 13,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.outline
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("strobe_slider")
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(2, 6, 12).forEach { presetHz ->
-                val selected = frequencyHz == presetHz
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(
-                        1.dp,
-                        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                        else MaterialTheme.colorScheme.outline
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onFrequencyChange(presetHz) }
-                        .testTag("strobe_preset_${presetHz}hz")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = stringResource(R.string.strobe_hz_format, presetHz),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SosBeaconDeck(
-    activeSymbolIndex: Int,
-    isActive: Boolean
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.sos_pattern_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = if (isActive) stringResource(R.string.power_on_label)
-                else stringResource(R.string.power_off_label),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (isActive) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SosPattern.symbolIsDash.forEachIndexed { index, isDash ->
-                val lit = isActive && activeSymbolIndex == index
-                if (index == 3 || index == 6) {
-                    Spacer(modifier = Modifier.width(12.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .width(if (isDash) 26.dp else 10.dp)
-                        .height(10.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (lit) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outline
-                        )
-                )
-                if (index != 2 && index != 5 && index != 8) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Text(
-            text = stringResource(R.string.sos_sequence_caption),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
@@ -914,11 +859,13 @@ private fun EngineFooterBadge(
 ) {
     val label = when (engine) {
         TorchEngine.SHIZUKU_DIRECT -> stringResource(R.string.engine_shizuku_direct)
+        TorchEngine.SHIZUKU_USER_SERVICE -> stringResource(R.string.engine_shizuku_service)
         TorchEngine.STANDARD_CAMERA -> stringResource(R.string.engine_standard_camera)
         TorchEngine.UNAVAILABLE -> stringResource(R.string.engine_unavailable)
     }
     val tint = when (engine) {
-        TorchEngine.SHIZUKU_DIRECT -> MaterialTheme.colorScheme.secondary
+        TorchEngine.SHIZUKU_DIRECT,
+        TorchEngine.SHIZUKU_USER_SERVICE -> MaterialTheme.colorScheme.secondary
         TorchEngine.STANDARD_CAMERA -> MaterialTheme.colorScheme.onSurfaceVariant
         TorchEngine.UNAVAILABLE -> MaterialTheme.colorScheme.error
     }

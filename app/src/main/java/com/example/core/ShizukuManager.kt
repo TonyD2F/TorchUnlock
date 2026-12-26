@@ -1,10 +1,15 @@
 package com.example.core
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.IBinder
+import com.example.BuildConfig
+import com.example.ITorchUserService
 import com.example.data.ShizukuStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,8 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import rikka.shizuku.Shizuku
 
 /**
- * Manages Shizuku installation detection, binder lifecycle, and permission requests.
- * Uses targeted package visibility for moe.shizuku.privileged.api only.
+ * Manages Shizuku installation detection, binder lifecycle, permission requests,
+ * and optional privileged TorchUserService binding (Tier 2 OEM bypass).
  */
 class ShizukuManager(private val context: Context) {
 
@@ -29,21 +34,59 @@ class ShizukuManager(private val context: Context) {
     private val _permissionDenied = MutableStateFlow(false)
     val permissionDenied: StateFlow<Boolean> = _permissionDenied.asStateFlow()
 
+    private val _isUserServiceBound = MutableStateFlow(false)
+    val isUserServiceBound: StateFlow<Boolean> = _isUserServiceBound.asStateFlow()
+
+    @Volatile
+    private var userService: ITorchUserService? = null
+
     private var listenersRegistered = false
+    private var bindAttempted = false
+
+    private val userServiceArgs: Shizuku.UserServiceArgs by lazy {
+        Shizuku.UserServiceArgs(ComponentName(context.packageName, TorchUserService::class.java.name))
+            .daemon(false)
+            .processNameSuffix("torch_service")
+            .debuggable(BuildConfig.DEBUG)
+            .version(BuildConfig.VERSION_CODE)
+    }
+
+    private val userServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            userService = if (service != null && service.pingBinder()) {
+                ITorchUserService.Stub.asInterface(service)
+            } else {
+                null
+            }
+            _isUserServiceBound.value = userService != null
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            userService = null
+            _isUserServiceBound.value = false
+            bindAttempted = false
+        }
+    }
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
         refreshStatus()
+        if (isReady()) bindUserServiceIfPossible()
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        userService = null
+        _isUserServiceBound.value = false
+        bindAttempted = false
         refreshStatus()
     }
 
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode == REQUEST_CODE_SHIZUKU) {
-                _permissionDenied.value = grantResult != PackageManager.PERMISSION_GRANTED
+                val granted = grantResult == PackageManager.PERMISSION_GRANTED
+                _permissionDenied.value = !granted
                 refreshStatus()
+                if (granted) bindUserServiceIfPossible()
             }
         }
 
@@ -56,6 +99,9 @@ class ShizukuManager(private val context: Context) {
             listenersRegistered = true
         }
         refreshStatus()
+        if (_status.value == ShizukuStatus.READY) {
+            bindUserServiceIfPossible()
+        }
     }
 
     fun unregisterListeners() {
@@ -68,16 +114,40 @@ class ShizukuManager(private val context: Context) {
         listenersRegistered = false
     }
 
+    fun bindUserServiceIfPossible() {
+        if (!isShizukuBinderAlive() || _status.value != ShizukuStatus.READY) return
+        if (userService != null || bindAttempted) return
+        bindAttempted = true
+        runCatching {
+            Shizuku.bindUserService(userServiceArgs, userServiceConnection)
+        }.onFailure {
+            bindAttempted = false
+            _isUserServiceBound.value = false
+        }
+    }
+
+    fun getUserService(): ITorchUserService? {
+        val current = userService
+        return if (current != null && current.asBinder().pingBinder()) {
+            current
+        } else {
+            userService = null
+            _isUserServiceBound.value = false
+            null
+        }
+    }
+
     fun refreshStatus(): ShizukuStatus {
         val current = computeStatus()
         _status.value = current
         if (current == ShizukuStatus.READY) {
             _permissionDenied.value = false
+            bindUserServiceIfPossible()
         }
         return current
     }
 
-    fun isReady(): Boolean = refreshStatus() == ShizukuStatus.READY
+    fun isReady(): Boolean = computeStatus() == ShizukuStatus.READY
 
     fun isShizukuInstalled(): Boolean {
         return try {

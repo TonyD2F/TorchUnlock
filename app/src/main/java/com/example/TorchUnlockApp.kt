@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Application container providing shared hardware/preference instances across
- * MainActivity and TorchTileService without heavyweight DI frameworks.
+ * MainActivity, TorchTileService, and launcher shortcuts.
  */
 class TorchUnlockApp : Application() {
 
@@ -46,7 +46,9 @@ class TorchUnlockApp : Application() {
             torchController.applyInitialPreferences(
                 mode = prefs.lastMode,
                 brightness = prefs.lastBrightnessLevel,
-                strobeHz = prefs.lastStrobeHz
+                strobeHz = prefs.lastStrobeHz,
+                morseText = prefs.customMorseText,
+                morseLoop = prefs.morseLoopEnabled
             )
         }
     }

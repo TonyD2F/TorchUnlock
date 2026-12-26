@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -80,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.TilePinHelper
 import com.example.data.ShizukuStatus
 import com.example.data.TorchUiState
 import kotlinx.coroutines.launch
@@ -230,7 +233,18 @@ fun SetupGuideScreen(
                                 onRequestPermission = onRequestPermission,
                                 onRefreshStatus = onRefreshStatus
                             )
-                            3 -> StepQuickTileContent()
+                            3 -> {
+                                val ctx = LocalContext.current
+                                StepQuickTileContent(
+                                    onPinTile = {
+                                        TilePinHelper.requestPinTile(ctx) { resId ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(ctx.getString(resId))
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -681,7 +695,9 @@ private fun StepPermissionContent(
 }
 
 @Composable
-private fun StepQuickTileContent() {
+private fun StepQuickTileContent(
+    onPinTile: () -> Unit
+) {
     Text(
         text = stringResource(R.string.guide_step4_title),
         style = MaterialTheme.typography.headlineMedium,
@@ -759,7 +775,33 @@ private fun StepQuickTileContent() {
         }
     }
 
-    Spacer(modifier = Modifier.height(20.dp))
+    Spacer(modifier = Modifier.height(16.dp))
+
+    Button(
+        onClick = onPinTile,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .testTag("guide_pin_tile_button")
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.PushPin,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.qs_pin_button),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+        )
+    }
+
+    Spacer(modifier = Modifier.height(16.dp))
 
     GuideHighlightCard(icon = Icons.Rounded.FlashlightOn, text = stringResource(R.string.guide_tile_step1))
     Spacer(modifier = Modifier.height(10.dp))

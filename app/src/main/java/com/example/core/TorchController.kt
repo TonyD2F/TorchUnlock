@@ -10,8 +10,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import com.example.R
+import com.example.data.BypassTestResult
+import com.example.data.MorseEncoder
 import com.example.data.SosPattern
+import com.example.data.TierProbeStatus
+import com.example.data.TierTestEntry
 import com.example.data.TorchEngine
 import com.example.data.TorchMode
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import rikka.shizuku.ShizukuBinderWrapper
 import java.lang.reflect.Method
 
@@ -35,6 +41,8 @@ data class TorchHardwareSnapshot(
     val supportsBrightnessControl: Boolean = false,
     val strobeFrequencyHz: Int = 6,
     val sosActiveSymbolIndex: Int = -1,
+    val morseActiveCharIndex: Int = -1,
+    val morseActiveSymbol: String = "",
     val engineInUse: TorchEngine = TorchEngine.STANDARD_CAMERA,
     val hardwareAvailable: Boolean = true,
     val errorMessageRes: Int? = null,
@@ -42,9 +50,12 @@ data class TorchHardwareSnapshot(
 )
 
 /**
- * Shared singleton torch controller used by both the Compose UI and Quick Settings TileService.
- * Routes through Shizuku's privileged media.camera binder whenever ready to silently bypass
- * OEM low-battery flashlight restrictions, with automatic standard CameraManager fallback.
+ * Shared singleton torch controller used by MainActivity, TorchTileService, and app shortcuts.
+ *
+ * Three-tier execution pipeline for silently bypassing OEM low-battery flashlight restrictions:
+ *   1. ShizukuBinderWrapper -> media.camera (ICameraService)
+ *   2. Shizuku UserService AIDL running inside Shizuku's privileged shell/root process
+ *   3. Standard Android CameraManager fallback
  */
 class TorchController(
     context: Context,
@@ -74,13 +85,18 @@ class TorchController(
     @Volatile
     private var desiredStrobeHz: Int = 6
 
+    @Volatile
+    private var desiredMorseText: String = "HELP"
+
+    @Volatile
+    private var desiredMorseLoop: Boolean = true
+
     private val _state: MutableStateFlow<TorchHardwareSnapshot>
     val state: StateFlow<TorchHardwareSnapshot>
 
     private val torchCallback = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(changedCameraId: String, enabled: Boolean) {
             if (changedCameraId != cameraId) return
-            // Ignore hardware pulse callbacks while Strobe or SOS loop drives the LED
             if (isPatternRunning) return
             _state.value = _state.value.copy(
                 isTorchOn = enabled,
@@ -147,7 +163,6 @@ class TorchController(
     private fun findFlashCameraId(): String? {
         return runCatching {
             val ids = cameraManager.cameraIdList
-            // Prefer back-facing camera with flash
             ids.firstOrNull { id ->
                 val chars = cameraManager.getCameraCharacteristics(id)
                 val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
@@ -160,10 +175,18 @@ class TorchController(
         }.getOrNull()
     }
 
-    fun applyInitialPreferences(mode: TorchMode, brightness: Int, strobeHz: Int) {
+    fun applyInitialPreferences(
+        mode: TorchMode,
+        brightness: Int,
+        strobeHz: Int,
+        morseText: String,
+        morseLoop: Boolean
+    ) {
         desiredMode = mode
         desiredBrightness = brightness.coerceIn(1, maxStrength)
         desiredStrobeHz = strobeHz.coerceIn(1, 15)
+        desiredMorseText = MorseEncoder.sanitize(morseText)
+        desiredMorseLoop = morseLoop
         _state.value = _state.value.copy(
             mode = desiredMode,
             brightnessLevel = desiredBrightness,
@@ -171,9 +194,16 @@ class TorchController(
         )
     }
 
+    fun updateMorseConfig(text: String, loop: Boolean) {
+        desiredMorseText = MorseEncoder.sanitize(text)
+        desiredMorseLoop = loop
+    }
+
     fun syncEngineBadge() {
         val engine = when {
             cameraId == null -> TorchEngine.UNAVAILABLE
+            shizukuManager.isReady() && _state.value.engineInUse == TorchEngine.SHIZUKU_USER_SERVICE ->
+                TorchEngine.SHIZUKU_USER_SERVICE
             shizukuManager.isReady() -> TorchEngine.SHIZUKU_DIRECT
             else -> TorchEngine.STANDARD_CAMERA
         }
@@ -183,11 +213,7 @@ class TorchController(
     }
 
     fun toggleTorch() {
-        if (_state.value.isTorchOn) {
-            turnOff()
-        } else {
-            turnOn()
-        }
+        if (_state.value.isTorchOn) turnOff() else turnOn()
     }
 
     fun turnOn() {
@@ -200,7 +226,7 @@ class TorchController(
             return
         }
 
-        // Silent bypass: no battery-level warning or gate
+        // Silent bypass: no battery-level warning or dialog
         cancelPatternLoop()
 
         when (desiredMode) {
@@ -210,6 +236,8 @@ class TorchController(
                     isTorchOn = result.success,
                     engineInUse = result.engine,
                     sosActiveSymbolIndex = -1,
+                    morseActiveCharIndex = -1,
+                    morseActiveSymbol = "",
                     errorMessageRes = result.errorRes,
                     lastDiagnosticDetail = result.diagnostic
                 )
@@ -220,6 +248,8 @@ class TorchController(
                 _state.value = _state.value.copy(
                     isTorchOn = true,
                     sosActiveSymbolIndex = -1,
+                    morseActiveCharIndex = -1,
+                    morseActiveSymbol = "",
                     errorMessageRes = null
                 )
                 patternJob = scope.launch {
@@ -249,6 +279,8 @@ class TorchController(
                 isPatternRunning = true
                 _state.value = _state.value.copy(
                     isTorchOn = true,
+                    morseActiveCharIndex = -1,
+                    morseActiveSymbol = "",
                     errorMessageRes = null
                 )
                 patternJob = scope.launch {
@@ -275,19 +307,83 @@ class TorchController(
                     }
                 }
             }
+
+            TorchMode.MORSE -> {
+                val pulses = MorseEncoder.encode(desiredMorseText)
+                if (pulses.isEmpty()) {
+                    _state.value = _state.value.copy(
+                        isTorchOn = false,
+                        morseActiveCharIndex = -1,
+                        morseActiveSymbol = ""
+                    )
+                    return
+                }
+                isPatternRunning = true
+                _state.value = _state.value.copy(
+                    isTorchOn = true,
+                    sosActiveSymbolIndex = -1,
+                    errorMessageRes = null
+                )
+                patternJob = scope.launch {
+                    do {
+                        val activePulses = MorseEncoder.encode(desiredMorseText)
+                        if (activePulses.isEmpty()) break
+                        for (pulse in activePulses) {
+                            if (!isActive) break
+                            _state.value = _state.value.copy(
+                                morseActiveCharIndex = pulse.charIndex,
+                                morseActiveSymbol = pulse.displaySymbol
+                            )
+                            val res = setHardwareTorch(enabled = pulse.isOn, strength = desiredBrightness)
+                            _state.value = _state.value.copy(
+                                engineInUse = res.engine,
+                                lastDiagnosticDetail = res.diagnostic
+                            )
+                            if (!res.success && pulse.isOn) {
+                                isPatternRunning = false
+                                _state.value = _state.value.copy(
+                                    isTorchOn = false,
+                                    morseActiveCharIndex = -1,
+                                    morseActiveSymbol = "",
+                                    errorMessageRes = res.errorRes
+                                )
+                                return@launch
+                            }
+                            delay(pulse.durationUnits * MorseEncoder.UNIT_MS)
+                        }
+                    } while (isActive && desiredMorseLoop)
+
+                    if (isActive) {
+                        setHardwareTorch(enabled = false, strength = desiredBrightness)
+                        isPatternRunning = false
+                        _state.value = _state.value.copy(
+                            isTorchOn = false,
+                            morseActiveCharIndex = -1,
+                            morseActiveSymbol = ""
+                        )
+                    }
+                }
+            }
         }
     }
 
     fun turnOff() {
         cancelPatternLoop()
         if (cameraId == null) {
-            _state.value = _state.value.copy(isTorchOn = false, sosActiveSymbolIndex = -1)
+            _state.value = _state.value.copy(
+                isTorchOn = false,
+                sosActiveSymbolIndex = -1,
+                morseActiveCharIndex = -1,
+                morseActiveSymbol = ""
+            )
             return
         }
         val result = setHardwareTorch(enabled = false, strength = desiredBrightness)
         _state.value = _state.value.copy(
             isTorchOn = false,
             sosActiveSymbolIndex = -1,
+            morseActiveCharIndex = -1,
+            morseActiveSymbol = "",
             engineInUse = result.engine,
             errorMessageRes = if (result.success) null else result.errorRes,
             lastDiagnosticDetail = result.diagnostic
@@ -300,11 +396,11 @@ class TorchController(
         val wasOn = _state.value.isTorchOn
         _state.value = _state.value.copy(
             mode = mode,
-            sosActiveSymbolIndex = if (mode == TorchMode.SOS && wasOn) 0 else -1
+            sosActiveSymbolIndex = if (mode == TorchMode.SOS && wasOn) 0 else -1,
+            morseActiveCharIndex = -1,
+            morseActiveSymbol = ""
         )
-        if (wasOn) {
-            turnOn()
-        }
+        if (wasOn) turnOn()
     }
 
     fun setBrightnessLevel(level: Int) {
@@ -331,6 +427,82 @@ class TorchController(
         _state.value = _state.value.copy(errorMessageRes = null)
     }
 
+    /**
+     * Probes all three torch control tiers and restores the previous torch state afterwards.
+     */
+    suspend fun runBypassSelfTest(): BypassTestResult = withContext(Dispatchers.IO) {
+        val id = cameraId
+        val shizukuReady = shizukuManager.isReady()
+        if (shizukuReady) {
+            shizukuManager.bindUserServiceIfPossible()
+        }
+
+        // Tier 1 probe: ShizukuBinderWrapper -> ICameraService
+        val tier1 = if (!shizukuReady) {
+            TierTestEntry(TierProbeStatus.SKIPPED, 0L, "Shizuku not authorized")
+        } else if (id == null) {
+            TierTestEntry(TierProbeStatus.SKIPPED, 0L, "No flash hardware")
+        } else {
+            val start = SystemClock.elapsedRealtime()
+            val err = probeDirectBinder()
+            val elapsed = SystemClock.elapsedRealtime() - start
+            if (err == null) {
+                TierTestEntry(TierProbeStatus.PASS, elapsed, "ICameraService accessible via wrapper")
+            } else {
+                TierTestEntry(TierProbeStatus.FAIL, elapsed, err)
+            }
+        }
+
+        // Tier 2 probe: Shizuku privileged UserService AIDL
+        val tier2 = if (!shizukuReady) {
+            TierTestEntry(TierProbeStatus.SKIPPED, 0L, "Shizuku not authorized")
+        } else {
+            val service = shizukuManager.getUserService()
+            if (service == null) {
+                TierTestEntry(TierProbeStatus.SKIPPED, 0L, "UserService binding still initializing")
+            } else {
+                val start = SystemClock.elapsedRealtime()
+                val err = runCatching { service.probeCameraService() }
+                    .getOrElse { it.message ?: it.javaClass.simpleName }
+                val elapsed = SystemClock.elapsedRealtime() - start
+                if (err == null) {
+                    TierTestEntry(TierProbeStatus.PASS, elapsed, "Privileged UserService reached media.camera")
+                } else {
+                    TierTestEntry(TierProbeStatus.FAIL, elapsed, err)
+                }
+            }
+        }
+
+        // Tier 3 probe: Standard CameraManager hardware presence
+        val tier3 = if (id == null) {
+            TierTestEntry(TierProbeStatus.FAIL, 0L, "No flash camera ID found")
+        } else {
+            val start = SystemClock.elapsedRealtime()
+            val err = runCatching {
+                val chars = cameraManager.getCameraCharacteristics(id)
+                if (chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true) null
+                else "FLASH_INFO_AVAILABLE is false"
+            }.getOrElse { it.message ?: it.javaClass.simpleName }
+            val elapsed = SystemClock.elapsedRealtime() - start
+            if (err == null) {
+                TierTestEntry(
+                    TierProbeStatus.PASS,
+                    elapsed,
+                    if (supportsStrength) "Ready ($maxStrength levels)" else "Ready (single level)"
+                )
+            } else {
+                TierTestEntry(TierProbeStatus.FAIL, elapsed, err)
+            }
+        }
+
+        BypassTestResult(
+            directBinder = tier1,
+            userService = tier2,
+            standardCamera = tier3,
+            timestampMs = System.currentTimeMillis()
+        )
+    }
+
     private fun cancelPatternLoop() {
         isPatternRunning = false
         patternJob?.cancel()
@@ -347,23 +519,46 @@ class TorchController(
     private fun setHardwareTorch(enabled: Boolean, strength: Int): TorchOpResult {
         val id = cameraId ?: return TorchOpResult(false, TorchEngine.UNAVAILABLE, R.string.error_no_flash)
         val clampedStrength = strength.coerceIn(1, maxStrength)
+        val diagnosticParts = mutableListOf<String>()
 
-        // Tier 1: Direct ICameraService binder invocation through Shizuku (shell UID bypass)
-        var shizukuNote: String? = null
         if (shizukuManager.isReady()) {
-            val shizukuResult = invokeShizukuCameraService(id, enabled, clampedStrength)
-            if (shizukuResult == null) {
+            // Tier 1: Direct ICameraService binder invocation through ShizukuBinderWrapper
+            val directErr = invokeShizukuCameraService(id, enabled, clampedStrength)
+            if (directErr == null) {
                 return TorchOpResult(
                     success = true,
                     engine = TorchEngine.SHIZUKU_DIRECT,
-                    diagnostic = "ICameraService binder call succeeded"
+                    diagnostic = "Tier 1 direct binder active"
                 )
+            }
+            diagnosticParts.add("T1: $directErr")
+
+            // Tier 2: Privileged Shizuku UserService AIDL process
+            shizukuManager.bindUserServiceIfPossible()
+            val service = shizukuManager.getUserService()
+            if (service != null) {
+                val serviceErr = runCatching {
+                    service.setTorch(
+                        id,
+                        enabled,
+                        clampedStrength,
+                        supportsStrength && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    )
+                }.getOrElse { it.message ?: it.javaClass.simpleName }
+                if (serviceErr == null) {
+                    return TorchOpResult(
+                        success = true,
+                        engine = TorchEngine.SHIZUKU_USER_SERVICE,
+                        diagnostic = "Tier 2 UserService active"
+                    )
+                }
+                diagnosticParts.add("T2: $serviceErr")
             } else {
-                shizukuNote = shizukuResult
+                diagnosticParts.add("T2: UserService standby")
             }
         }
 
-        // Tier 2: Standard CameraManager fallback (never blocks user when Shizuku is offline)
+        // Tier 3: Standard CameraManager fallback
         return try {
             if (enabled && supportsStrength && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 cameraManager.turnOnTorchWithStrengthLevel(id, clampedStrength)
@@ -373,7 +568,7 @@ class TorchController(
             TorchOpResult(
                 success = true,
                 engine = TorchEngine.STANDARD_CAMERA,
-                diagnostic = shizukuNote
+                diagnostic = diagnosticParts.takeIf { it.isNotEmpty() }?.joinToString(" | ")
             )
         } catch (e: CameraAccessException) {
             val errRes = when (e.reason) {
@@ -385,22 +580,41 @@ class TorchController(
                 success = false,
                 engine = TorchEngine.STANDARD_CAMERA,
                 errorRes = errRes,
-                diagnostic = e.message ?: shizukuNote
+                diagnostic = (diagnosticParts + (e.message ?: "CameraAccessException")).joinToString(" | ")
             )
         } catch (e: Throwable) {
             TorchOpResult(
                 success = false,
                 engine = TorchEngine.STANDARD_CAMERA,
                 errorRes = R.string.error_torch_failed,
-                diagnostic = e.message ?: shizukuNote
+                diagnostic = (diagnosticParts + (e.message ?: e.javaClass.simpleName)).joinToString(" | ")
             )
         }
     }
 
-    /**
-     * Attempts to invoke android.hardware.ICameraService torch methods via ShizukuBinderWrapper.
-     * Returns null on success, or a short diagnostic message on failure so caller can fall back cleanly.
-     */
+    @SuppressLint("PrivateApi")
+    private fun probeDirectBinder(): String? {
+        return try {
+            val serviceManagerClass = Class.forName("android.os.ServiceManager")
+            val getService = serviceManagerClass.getMethod("getService", String::class.java)
+            val rawBinder = getService.invoke(null, "media.camera") as? IBinder
+                ?: return "media.camera binder unavailable"
+            val wrappedBinder = ShizukuBinderWrapper(rawBinder)
+            val stubClass = Class.forName("android.hardware.ICameraService\$Stub")
+            val asInterface = stubClass.getMethod("asInterface", IBinder::class.java)
+            val cameraService = asInterface.invoke(null, wrappedBinder)
+                ?: return "ICameraService stub cast failed"
+            val hasMethod = findMatchingMethod(
+                cameraService.javaClass,
+                "setTorchMode",
+                listOf(String::class.java, Boolean::class.javaPrimitiveType!!, IBinder::class.java)
+            ) != null
+            if (hasMethod) null else "setTorchMode missing on ICameraService"
+        } catch (t: Throwable) {
+            t.cause?.message ?: t.message ?: t.javaClass.simpleName
+        }
+    }
+
     @SuppressLint("PrivateApi")
     private fun invokeShizukuCameraService(
         targetCameraId: String,
@@ -467,7 +681,6 @@ class TorchController(
                 params[idx].isAssignableFrom(requiredPrefix[idx]) || params[idx] == requiredPrefix[idx]
             }
             if (!prefixMatches) return@firstOrNull false
-            // Allow optional trailing int deviceId (Android 14+) or boolean flags
             (requiredPrefix.size until params.size).all { idx ->
                 params[idx] == Int::class.javaPrimitiveType || params[idx] == Boolean::class.javaPrimitiveType
             }
